@@ -1,0 +1,10 @@
+av
+beautifulsoup4
+charset-normalizer
+openpyxl
+Pillow
+pypdf
+python-docx
+python-pptx
+striprtf
+PyQt5>=5.15,<6
