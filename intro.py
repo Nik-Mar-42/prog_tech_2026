@@ -1,7 +1,7 @@
 from datetime import datetime
 
 
-def zachin():
+def print_intro():
     print(f"""
               ╔═╗╦╔═╦═╗╔═╗╔═╗╦ ╦╦ ╦  ┬   ┬
               ╚═╗╠╩╗╠╦╝║╣ ╠═╝╚╦╝║║║ ─┼─ ─┼─

@@ -11,80 +11,80 @@ from pptx import Presentation
 from pypdf import PdfWriter
 
 
-KOREN = Path(__file__).resolve().parents[1] / "etalon"
-PREDEL = 10 * 1024**2
-FOTO = (
+ROOT = Path(__file__).resolve().parents[1] / "etalon"
+MAX_SIZE = 10 * 1024**2
+PHOTO_URL = (
     "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4e/"
     "Picture_of_Flower.jpg/330px-Picture_of_Flower.jpg"
 )
 VIDEO = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/"
-AVTOR = "Летописец"
+AUTHOR = "Летописец"
 
 
-def zagruzi(ssylka):
-    zapros = Request(ssylka, headers={"User-Agent": "SkrepyshEtalon/1.0 (educational sample)"})
-    with urlopen(zapros, timeout=40) as istok:
-        dannye = istok.read(PREDEL + 1)
-    if len(dannye) > PREDEL:
-        raise ValueError(f"Исходный файл слишком велик: {ssylka}")
-    print(sha256(dannye).hexdigest(), ssylka)
-    return dannye
+def download(url):
+    request = Request(url, headers={"User-Agent": "SkrepyshEtalon/1.0 (educational sample)"})
+    with urlopen(request, timeout=40) as source:
+        data = source.read(MAX_SIZE + 1)
+    if len(data) > MAX_SIZE:
+        raise ValueError(f"Исходный файл слишком велик: {url}")
+    print(sha256(data).hexdigest(), url)
+    return data
 
 
-def sotvori_liki(istok):
-    with Image.open(BytesIO(istok)) as foto:
-        lik = ImageOps.fit(ImageOps.exif_transpose(foto).convert("RGB"), (320, 240))
-    for okonchanie in ("jpg", "png", "webp"):
-        lik.save(KOREN / "images" / f"photo.{okonchanie}")
-    kadr = lik.resize((160, 120))
-    kadr.save(
-        KOREN / "images" / "animation.gif", save_all=True,
-        append_images=[ImageOps.mirror(kadr), ImageOps.flip(kadr)],
+def create_images(source):
+    with Image.open(BytesIO(source)) as photo:
+        image = ImageOps.fit(ImageOps.exif_transpose(photo).convert("RGB"), (320, 240))
+    for extension in ("jpg", "png", "webp"):
+        image.save(ROOT / "images" / f"photo.{extension}")
+    frame = image.resize((160, 120))
+    frame.save(
+        ROOT / "images" / "animation.gif", save_all=True,
+        append_images=[ImageOps.mirror(frame), ImageOps.flip(frame)],
         duration=250, loop=0,
     )
-    return lik
+    return image
 
 
-def sotvori_gramoty(lik):
-    ugodie = KOREN / "documents"
-    gramota = Document()
-    gramota.core_properties.author = AVTOR
-    gramota.core_properties.title = "Эталон DOCX"
-    gramota.add_paragraph("Запись о цветке.")
-    gramota.add_paragraph("Вторая строка Летописи.")
-    gramota.save(ugodie / "example.docx")
+def create_documents(image):
+    directory = ROOT / "documents"
+    document = Document()
+    document.core_properties.author = AUTHOR
+    document.core_properties.title = "Эталон DOCX"
+    document.add_paragraph("Запись о цветке.")
+    document.add_paragraph("Вторая строка Летописи.")
+    document.save(directory / "example.docx")
 
-    kniga = Workbook()
-    kniga.properties.creator = AVTOR
-    kniga.properties.title = "Эталон XLSX"
-    kniga.active.append(["Цветы", 3])
-    kniga.create_sheet("Приметы").append(["Высота", 240])
-    kniga.save(ugodie / "example.xlsx")
+    workbook = Workbook()
+    workbook.properties.creator = AUTHOR
+    workbook.properties.title = "Эталон XLSX"
+    workbook.active.append(["Цветы", 3])
+    workbook.create_sheet("Приметы").append(["Высота", 240])
+    workbook.save(directory / "example.xlsx")
 
-    pokaz = Presentation()
-    pokaz.core_properties.author = AVTOR
-    pokaz.core_properties.title = "Эталон PPTX"
-    for zagolovok in ("Всевед", "Летописец"):
-        listok = pokaz.slides.add_slide(pokaz.slide_layouts[0])
-        listok.shapes.title.text = zagolovok
-    pokaz.save(ugodie / "example.pptx")
+    presentation = Presentation()
+    presentation.core_properties.author = AUTHOR
+    presentation.core_properties.title = "Эталон PPTX"
+    for title in ("Всевед", "Летописец"):
+        sheet = presentation.slides.add_slide(presentation.slide_layouts[0])
+        sheet.shapes.title.text = title
+    presentation.save(directory / "example.pptx")
 
-    with BytesIO() as listok:
-        lik.save(listok, format="PDF")
-        listok.seek(0)
-        letopis = PdfWriter(clone_from=listok)
-        letopis.add_metadata({"/Title": "Эталон PDF", "/Author": AVTOR})
-        letopis.write(ugodie / "example.pdf")
+    with BytesIO() as sheet:
+        image.save(sheet, format="PDF")
+        sheet.seek(0)
+        writer = PdfWriter(clone_from=sheet)
+        writer.add_metadata({"/Title": "Эталон PDF", "/Author": AUTHOR})
+        writer.write(directory / "example.pdf")
 
-    (ugodie / "example.rtf").write_text(
+    (directory / "example.rtf").write_text(
         r"{\rtf1\ansi\ansicpg1251 " + r"\'cf\'f0\'e8\'e2\'e5\'f2\par "
         + r"\'cc\'e8\'f0}", encoding="ascii",
     )
 
 
-def sotvori_svitki():
-    (KOREN / "text" / "example.txt").write_bytes("Привет\nМир".encode("utf-8-sig"))
-    (KOREN / "text" / "example.html").write_text(
+def create_text_files():
+    (ROOT / "text" / "example.txt").write_bytes("Привет\nМир".encode("utf-8-sig"))
+    (ROOT / "text" / "example.html").write_text(
         '<!doctype html>\n<html lang="ru"><head><meta charset="utf-8">\n'
         '<title>Эталон HTML</title><meta name="description" content="Сказание о цветке">\n'
         '</head><body><p>Привет, Всевед!</p></body></html>\n',
@@ -92,24 +92,24 @@ def sotvori_svitki():
     )
 
 
-def soberi():
-    for imya in ("images", "videos", "documents", "text"):
-        (KOREN / imya).mkdir(parents=True, exist_ok=True)
-    lik = sotvori_liki(zagruzi(FOTO))
-    for okonchanie in ("mp4", "webm"):
-        imya = f"flower.{okonchanie}"
-        (KOREN / "videos" / imya).write_bytes(zagruzi(VIDEO + imya))
-    sotvori_gramoty(lik)
-    sotvori_svitki()
-    summa = 0
-    for put in sorted(KOREN.rglob("*")):
-        if put.is_file():
-            dannye = put.read_bytes()
-            summa += len(dannye)
-            print(sha256(dannye).hexdigest(), len(dannye), put.relative_to(KOREN))
-    if summa > PREDEL:
-        raise ValueError(f"Корпус превышает 10 МиБ: {summa} байт")
+def build():
+    for name in ("images", "videos", "documents", "text"):
+        (ROOT / name).mkdir(parents=True, exist_ok=True)
+    image = create_images(download(PHOTO_URL))
+    for extension in ("mp4", "webm"):
+        name = f"flower.{extension}"
+        (ROOT / "videos" / name).write_bytes(download(VIDEO + name))
+    create_documents(image)
+    create_text_files()
+    total = 0
+    for path in sorted(ROOT.rglob("*")):
+        if path.is_file():
+            data = path.read_bytes()
+            total += len(data)
+            print(sha256(data).hexdigest(), len(data), path.relative_to(ROOT))
+    if total > MAX_SIZE:
+        raise ValueError(f"Корпус превышает 10 МиБ: {total} байт")
 
 
 if __name__ == "__main__":
-    soberi()
+    build()

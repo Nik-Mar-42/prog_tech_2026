@@ -4,13 +4,13 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
-from letopisets import Letopisets
-from settings import UGODIE
+from chronicler import Chronicler
+SCAN_DIRECTORY = Path(__file__).resolve().parent / "etalon"
 
 
 class EtalonTest(unittest.TestCase):
-    def test_obnovlenie_letopisi(self):
-        ozhidaniya = {
+    def test_refresh(self):
+        expected = {
             "images/animation.gif": dict(width=160, height=120, frame_count=3),
             "videos/flower.mp4": dict(width=960, height=540, video_codec="h264", audio_codec="aac"),
             "videos/flower.webm": dict(width=960, height=540, video_codec="vp8", audio_codec="vorbis"),
@@ -22,29 +22,29 @@ class EtalonTest(unittest.TestCase):
             "text/example.txt": dict(line_count=2, character_count=10, encoding="utf_8"),
             "text/example.html": dict(title="Эталон HTML", description="Сказание о цветке", encoding="utf-8"),
         }
-        for okonchanie in ("jpg", "png", "webp"):
-            ozhidaniya[f"images/photo.{okonchanie}"] = dict(width=320, height=240, frame_count=1)
+        for extension in ("jpg", "png", "webp"):
+            expected[f"images/photo.{extension}"] = dict(width=320, height=240, frame_count=1)
 
-        with TemporaryDirectory() as vremya:
-            khranilishche = Path(vremya) / "etalon.sqlite3"
-            letopisets = Letopisets(UGODIE, khranilishche)
+        with TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "etalon.sqlite3"
+            chronicler = Chronicler(SCAN_DIRECTORY, database_path)
             for _ in range(2):
-                self.assertEqual(letopisets.obnovi_letopis(), 13)
-                with closing(sqlite3.connect(khranilishche)) as svyaz:
-                    svyaz.row_factory = sqlite3.Row
-                    zapisi = {zapis["path"]: zapis for zapis in svyaz.execute("SELECT * FROM letopis")}
-                    self.assertEqual(zapisi.keys(), ozhidaniya.keys())
-                    for put, primety in ozhidaniya.items():
-                        with self.subTest(put=put):
-                            zapis = zapisi[put]
-                            self.assertEqual(zapis["size"], (UGODIE / put).stat().st_size)
-                            self.assertEqual(zapis["ext"], Path(put).suffix[1:])
-                            for imya, znachenie in primety.items():
-                                self.assertEqual(zapis[imya], znachenie)
-                            if put.startswith("videos/"):
-                                self.assertAlmostEqual(zapis["duration_seconds"], 5.06, delta=0.03)
+                self.assertEqual(chronicler.refresh(), 13)
+                with closing(sqlite3.connect(database_path)) as connection:
+                    connection.row_factory = sqlite3.Row
+                    records = {record["path"]: record for record in connection.execute("SELECT * FROM letopis")}
+                    self.assertEqual(records.keys(), expected.keys())
+                    for path, fields in expected.items():
+                        with self.subTest(path=path):
+                            record = records[path]
+                            self.assertEqual(record["size"], (SCAN_DIRECTORY / path).stat().st_size)
+                            self.assertEqual(record["ext"], Path(path).suffix[1:])
+                            for name, value in fields.items():
+                                self.assertEqual(record[name], value)
+                            if path.startswith("videos/"):
+                                self.assertAlmostEqual(record["duration_seconds"], 5.06, delta=0.03)
                             else:
-                                self.assertIsNone(zapis["duration_seconds"])
-                            if put.startswith(("documents/", "text/")):
-                                self.assertIsNone(zapis["width"])
-                                self.assertIsNone(zapis["video_codec"])
+                                self.assertIsNone(record["duration_seconds"])
+                            if path.startswith(("documents/", "text/")):
+                                self.assertIsNone(record["width"])
+                                self.assertIsNone(record["video_codec"])

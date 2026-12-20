@@ -3,187 +3,187 @@ from pathlib import Path
 import shlex
 import sys
 
-from primety import zapomni_primety
+from metadata_fields import register_fields
 
 
-Vseimennik = {}
-_veduny = {}
+FILE_REGISTRY = {}
+_handlers = {}
 
 
-def _privesti_imya(imya):
-    return imya.strip().lower().removeprefix(".")
+def normalize_extension(name):
+    return name.strip().lower().removeprefix(".")
 
 
-def vnesi_vo_vseimennik(imya, primety, vedun):
+def register_handler(name, fields, handler):
     """Добавить или обновить расширение и его обработчик."""
-    imya = _privesti_imya(imya)
-    if not imya or not imya.isalnum():
-        raise ValueError(f"Некорректное расширение: {imya!r}")
-    if not callable(vedun):
+    name = normalize_extension(name)
+    if not name or not name.isalnum():
+        raise ValueError(f"Некорректное расширение: {name!r}")
+    if not callable(handler):
         raise TypeError("Обработчик должен быть вызываемым")
-    Vseimennik[imya] = zapomni_primety(primety)
-    _veduny[imya] = vedun
+    FILE_REGISTRY[name] = register_fields(fields)
+    _handlers[name] = handler
 
 
-def prizovi_veduna(imya):
+def get_handler(name):
     """Вернуть функцию чтения метаданных для указанного расширения."""
-    return _veduny.get(_privesti_imya(imya), nevedomoe)
+    return _handlers.get(normalize_extension(name), unknown_file)
 
 
-def nevedomoe(put):
-    prizyv = shlex.join(["exiftool", "--", str(Path(put).absolute())])
-    print(f"Для файла можно попробовать внешнюю программу: {prizyv}", file=sys.stderr)
+def unknown_file(path):
+    command = shlex.join(["exiftool", "--", str(Path(path).absolute())])
+    print(f"Для файла можно попробовать внешнюю программу: {command}", file=sys.stderr)
     return {}
 
 
-def obshchie_svedeniya(put):
-    voploshchenie = Path(put)
-    zapis = voploshchenie.stat()
+def get_file_info(path):
+    file_path = Path(path)
+    record = file_path.stat()
     return {
-        "size": zapis.st_size,
-        "path": str(put),
-        "ext": _privesti_imya(voploshchenie.suffix),
-        "mtime": datetime.fromtimestamp(zapis.st_mtime).isoformat(sep=" ", timespec="seconds"),
-        "ctime": datetime.fromtimestamp(zapis.st_ctime).isoformat(sep=" ", timespec="seconds"),
+        "size": record.st_size,
+        "path": str(path),
+        "ext": normalize_extension(file_path.suffix),
+        "mtime": datetime.fromtimestamp(record.st_mtime).isoformat(sep=" ", timespec="seconds"),
+        "ctime": datetime.fromtimestamp(record.st_ctime).isoformat(sep=" ", timespec="seconds"),
     }
 
 
-def _likoved(put):
+def read_image(path):
     from PIL import Image
 
-    with Image.open(put) as lik:
+    with Image.open(path) as image:
         return {
-            "width": lik.width,
-            "height": lik.height,
-            "color_mode": lik.mode,
-            "frame_count": getattr(lik, "n_frames", 1),
+            "width": image.width,
+            "height": image.height,
+            "color_mode": image.mode,
+            "frame_count": getattr(image, "n_frames", 1),
         }
 
 
-def _kinoved(put):
+def read_video(path):
     import av
 
-    with av.open(str(put)) as kovcheg:
-        svedeniya = {
+    with av.open(str(path)) as container:
+        metadata = {
             "duration_seconds": (
-                kovcheg.duration / av.time_base if kovcheg.duration is not None else None
+                container.duration / av.time_base if container.duration is not None else None
             ),
         }
-        if kovcheg.streams.video:
-            kadr = kovcheg.streams.video[0]
-            svedeniya.update(width=kadr.width, height=kadr.height, video_codec=kadr.codec_context.name)
-        if kovcheg.streams.audio:
-            svedeniya["audio_codec"] = kovcheg.streams.audio[0].codec_context.name
-        return svedeniya
+        if container.streams.video:
+            codec = container.streams.video[0].codec_context
+            metadata.update(width=codec.width, height=codec.height, video_codec=codec.name)
+        if container.streams.audio:
+            metadata["audio_codec"] = container.streams.audio[0].codec_context.name
+        return metadata
 
 
-def _xlsx(put):
+def _xlsx(path):
     from openpyxl import load_workbook
 
-    kniga = load_workbook(put, read_only=True)
+    workbook = load_workbook(path, read_only=True)
     try:
         return {
-            "title": kniga.properties.title,
-            "author": kniga.properties.creator,
-            "sheet_count": len(kniga.sheetnames),
+            "title": workbook.properties.title,
+            "author": workbook.properties.creator,
+            "sheet_count": len(workbook.sheetnames),
         }
     finally:
-        kniga.close()
+        workbook.close()
 
 
-def _docx(put):
+def _docx(path):
     from docx import Document
 
-    gramota = Document(put)
-    primety_gramoty = gramota.core_properties
+    document = Document(path)
+    properties = document.core_properties
     return {
-        "title": primety_gramoty.title,
-        "author": primety_gramoty.author,
-        "paragraph_count": len(gramota.paragraphs),
+        "title": properties.title,
+        "author": properties.author,
+        "paragraph_count": len(document.paragraphs),
     }
 
 
-def _pptx(put):
+def _pptx(path):
     from pptx import Presentation
 
-    pokaz = Presentation(put)
-    primety_gramoty = pokaz.core_properties
+    presentation = Presentation(path)
+    properties = presentation.core_properties
     return {
-        "title": primety_gramoty.title,
-        "author": primety_gramoty.author,
-        "slide_count": len(pokaz.slides),
+        "title": properties.title,
+        "author": properties.author,
+        "slide_count": len(presentation.slides),
     }
 
 
-def _slovoschet(pisanie):
-    return {"line_count": len(pisanie.splitlines()), "character_count": len(pisanie)}
+def count_text(text):
+    return {"line_count": len(text.splitlines()), "character_count": len(text)}
 
 
-def _txt(put):
+def _txt(path):
     from charset_normalizer import from_path
 
-    dogadka = from_path(put).best()
-    if dogadka is None:
+    match = from_path(path).best()
+    if match is None:
         return {}
-    return {"encoding": dogadka.encoding, **_slovoschet(str(dogadka))}
+    return {"encoding": match.encoding, **count_text(str(match))}
 
 
-def _rtf(put):
+def _rtf(path):
     from striprtf.striprtf import rtf_to_text
 
-    istok = Path(put).read_bytes().decode("latin-1")
-    return _slovoschet(rtf_to_text(istok))
+    source = Path(path).read_bytes().decode("latin-1")
+    return count_text(rtf_to_text(source))
 
 
-def _pdf(put):
+def _pdf(path):
     from pypdf import PdfReader
 
-    with Path(put).open("rb") as istok:
-        chtets = PdfReader(istok)
-        if chtets.is_encrypted:
+    with Path(path).open("rb") as source:
+        reader = PdfReader(source)
+        if reader.is_encrypted:
             return {"encrypted": True}
-        primety_gramoty = chtets.metadata
+        properties = reader.metadata
         return {
             "encrypted": False,
-            "page_count": len(chtets.pages),
-            "title": primety_gramoty.title if primety_gramoty else None,
-            "author": primety_gramoty.author if primety_gramoty else None,
+            "page_count": len(reader.pages),
+            "title": properties.title if properties else None,
+            "author": properties.author if properties else None,
         }
 
 
-def _html(put):
+def _html(path):
     from bs4 import BeautifulSoup
 
-    svitok = BeautifulSoup(Path(put).read_bytes(), "html.parser")
-    opisanie = svitok.find("meta", attrs={"name": "description"})
+    page = BeautifulSoup(Path(path).read_bytes(), "html.parser")
+    description = page.find("meta", attrs={"name": "description"})
     return {
-        "encoding": svitok.original_encoding,
-        "title": svitok.title.get_text(strip=True) if svitok.title else None,
-        "description": opisanie.get("content") if opisanie else None,
+        "encoding": page.original_encoding,
+        "title": page.title.get_text(strip=True) if page.title else None,
+        "description": description.get("content") if description else None,
     }
 
 
-for imya in ("jpg", "jpeg", "png", "gif", "webp"):
-    vnesi_vo_vseimennik(
-        imya, {"width": "INTEGER", "height": "INTEGER", "color_mode": "TEXT", "frame_count": "INTEGER"},
-        _likoved,
+for name in ("jpg", "jpeg", "png", "gif", "webp"):
+    register_handler(
+        name, {"width": "INTEGER", "height": "INTEGER", "color_mode": "TEXT", "frame_count": "INTEGER"},
+        read_image,
     )
 
-for imya in ("mp4", "mkv", "mov", "avi", "webm"):
-    vnesi_vo_vseimennik(
-        imya,
+for name in ("mp4", "mkv", "mov", "avi", "webm"):
+    register_handler(
+        name,
         {
             "width": "INTEGER", "height": "INTEGER", "duration_seconds": "REAL",
             "video_codec": "TEXT", "audio_codec": "TEXT",
         },
-        _kinoved,
+        read_video,
     )
 
-vnesi_vo_vseimennik("xlsx", {"title": "TEXT", "author": "TEXT", "sheet_count": "INTEGER"}, _xlsx)
-vnesi_vo_vseimennik("docx", {"title": "TEXT", "author": "TEXT", "paragraph_count": "INTEGER"}, _docx)
-vnesi_vo_vseimennik("pptx", {"title": "TEXT", "author": "TEXT", "slide_count": "INTEGER"}, _pptx)
-vnesi_vo_vseimennik("rtf", {"line_count": "INTEGER", "character_count": "INTEGER"}, _rtf)
-vnesi_vo_vseimennik("txt", {"encoding": "TEXT", "line_count": "INTEGER", "character_count": "INTEGER"}, _txt)
-vnesi_vo_vseimennik("pdf", {"title": "TEXT", "author": "TEXT", "page_count": "INTEGER", "encrypted": "INTEGER"}, _pdf)
-for imya in ("html", "htm"):
-    vnesi_vo_vseimennik(imya, {"encoding": "TEXT", "title": "TEXT", "description": "TEXT"}, _html)
+register_handler("xlsx", {"title": "TEXT", "author": "TEXT", "sheet_count": "INTEGER"}, _xlsx)
+register_handler("docx", {"title": "TEXT", "author": "TEXT", "paragraph_count": "INTEGER"}, _docx)
+register_handler("pptx", {"title": "TEXT", "author": "TEXT", "slide_count": "INTEGER"}, _pptx)
+register_handler("rtf", {"line_count": "INTEGER", "character_count": "INTEGER"}, _rtf)
+register_handler("txt", {"encoding": "TEXT", "line_count": "INTEGER", "character_count": "INTEGER"}, _txt)
+register_handler("pdf", {"title": "TEXT", "author": "TEXT", "page_count": "INTEGER", "encrypted": "INTEGER"}, _pdf)
+for name in ("html", "htm"):
+    register_handler(name, {"encoding": "TEXT", "title": "TEXT", "description": "TEXT"}, _html)

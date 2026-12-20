@@ -7,53 +7,54 @@ import sys
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
-    QApplication, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-import chtec
+import reader
+from settings import DATABASE_PATH
 
 
-def tablitsa(zagolovki, shirokoe_pole):
-    vid = QTableWidget(0, len(zagolovki))
-    vid.setHorizontalHeaderLabels(zagolovki)
-    vid.setEditTriggers(QTableWidget.NoEditTriggers)
-    vid.setSelectionBehavior(QTableWidget.SelectRows)
-    vid.setAlternatingRowColors(True)
-    vid.setWordWrap(False)
-    vid.verticalHeader().hide()
-    vid.verticalHeader().setDefaultSectionSize(26)
-    shapka = vid.horizontalHeader()
-    shapka.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-    shapka.setSectionResizeMode(shirokoe_pole, QHeaderView.Stretch)
-    return vid
+def make_table(headers, stretch_column):
+    table = QTableWidget(0, len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    table.setEditTriggers(QTableWidget.NoEditTriggers)
+    table.setSelectionBehavior(QTableWidget.SelectRows)
+    table.setAlternatingRowColors(True)
+    table.setWordWrap(False)
+    table.verticalHeader().hide()
+    table.verticalHeader().setDefaultSectionSize(26)
+    header = table.horizontalHeader()
+    header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    header.setSectionResizeMode(stretch_column, QHeaderView.Stretch)
+    return table
 
 
-def zapolni(vid, stroki):
-    vid.setRowCount(len(stroki))
-    for i, stroka in enumerate(stroki):
-        for j, znachenie in enumerate(stroka):
-            tekst = str(znachenie)
-            yacheyka = QTableWidgetItem(tekst)
-            yacheyka.setToolTip(tekst)
-            if isinstance(znachenie, (int, float)):
-                yacheyka.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            vid.setItem(i, j, yacheyka)
-    vid.scrollToTop()
+def fill_table(table, rows):
+    table.setRowCount(len(rows))
+    for i, row in enumerate(rows):
+        for j, value in enumerate(row):
+            text = "—" if value is None else str(value)
+            item = QTableWidgetItem(text)
+            item.setToolTip(text)
+            if isinstance(value, (int, float)):
+                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            table.setItem(i, j, item)
+    table.scrollToTop()
 
 
 class Skrepysh(QWidget):
-    def __init__(self, svyaz):
+    def __init__(self, connection):
         super().__init__()
-        self.svyaz = svyaz
+        self.connection = connection
         self.setWindowTitle("Скрепыш++  ·  Чтец Летописи")
         self.resize(1100, 770)
         self.setStyleSheet("""
             QWidget { background: #f6f4ec; color: #183e38; font-size: 14px; }
             QLabel { font-size: 17px; font-weight: bold; }
-            QLabel#pechat { background: #16483f; color: #fff6db;
+            QLabel#banner { background: #16483f; color: #fff6db;
                             padding: 12px 18px; font-size: 23px; }
-            QLabel#vest { font-size: 14px; color: #805225; }
+            QLabel#message { font-size: 14px; color: #805225; }
             QTableWidget, QComboBox, QLineEdit {
                 background: white; border: 1px solid #d2dcd5;
                 selection-background-color: #21675a; selection-color: white;
@@ -64,85 +65,90 @@ class Skrepysh(QWidget):
             QPushButton { background: #16483f; color: white; padding: 9px 24px; }
             QPushButton:hover { background: #246758; }
         """)
-        imena = chtec.primety(svyaz)
-        vsego, krupnye, gruppy = chtec.svodka(svyaz)
-        okno = QVBoxLayout(self)
-        okno.setContentsMargins(20, 18, 20, 18)
-        okno.setSpacing(10)
-        pechat = QLabel(f'Скрепыш++  ·  Летопись &nbsp;&nbsp; Всего файлов '
-                        f'<span style="color:#f4cd83; font-size:36px">{vsego}</span>')
-        pechat.setObjectName("pechat")
-        okno.addWidget(pechat)
+        names = reader.get_fields(connection)
+        total, largest, groups = reader.summary(connection)
+        window = QVBoxLayout(self)
+        window.setContentsMargins(20, 18, 20, 18)
+        window.setSpacing(10)
+        banner = QLabel(f'Скрепыш++  ·  Летопись &nbsp;&nbsp; Всего файлов '
+                        f'<span style="color:#f4cd83; font-size:36px">{total}</span>')
+        banner.setObjectName("banner")
+        window.addWidget(banner)
 
-        svodka = QHBoxLayout()
-        okno.addLayout(svodka, 3)
-        desyatka = tablitsa(["Имя файла", "Путь", "Размер, Б"], 1)
-        desyatka.setColumnWidth(0, 195)
-        zapolni(desyatka, krupnye)
-        okonchaniya = tablitsa(["Расширение", "Файлов"], 0)
-        okonchaniya.setColumnWidth(1, 80)
-        zapolni(okonchaniya, [(ext or "Без расширения", n) for ext, n in gruppy])
-        for imya, vid, dolya in [("Топ-10 по размеру", desyatka, 3),
-                                ("По расширениям", okonchaniya, 1)]:
-            stolbets = QVBoxLayout()
-            stolbets.addWidget(QLabel(imya))
-            stolbets.addWidget(vid)
-            svodka.addLayout(stolbets, dolya)
+        summary = QHBoxLayout()
+        window.addLayout(summary, 3)
+        top_files = make_table(["Имя файла", "Путь", "Размер, Б"], 1)
+        top_files.setColumnWidth(0, 195)
+        fill_table(top_files, largest)
+        extensions = make_table(["Расширение", "Файлов"], 0)
+        extensions.setColumnWidth(1, 80)
+        fill_table(extensions, [(ext or "Без расширения", n) for ext, n in groups])
+        for name, table, stretch in [("Топ-10 по размеру", top_files, 3),
+                                ("По расширениям", extensions, 1)]:
+            column = QVBoxLayout()
+            column.addWidget(QLabel(name))
+            column.addWidget(table)
+            summary.addLayout(column, stretch)
 
-        poisk = QHBoxLayout()
-        okno.addLayout(poisk)
-        poisk.addWidget(QLabel("Поиск по примете"))
-        self.pole = QComboBox()
-        self.pole.addItems(imena)
-        self.pole.setCurrentText("ext")
-        poisk.addWidget(self.pole)
-        self.vvod = QLineEdit()
-        poisk.addWidget(self.vvod, 1)
-        knopka = QPushButton("Найти")
-        poisk.addWidget(knopka)
-        self.vest = QLabel()
-        self.vest.setObjectName("vest")
-        okno.addWidget(self.vest)
-        self.itog = tablitsa(["Имя файла", "Значение", "Путь", "Размер, Б"], 2)
-        self.itog.setColumnWidth(0, 195)
-        self.itog.setColumnWidth(1, 180)
-        okno.addWidget(self.itog, 2)
+        search_bar = QHBoxLayout()
+        window.addLayout(search_bar)
+        search_bar.addWidget(QLabel("Поиск по примете"))
+        self.field = QComboBox()
+        self.field.addItems(names)
+        self.field.setCurrentText("ext")
+        search_bar.addWidget(self.field)
+        self.input_box = QLineEdit()
+        search_bar.addWidget(self.input_box, 1)
+        self.missing = QCheckBox("Нет значения (NULL)")
+        self.missing.toggled.connect(self.input_box.setDisabled)
+        search_bar.addWidget(self.missing)
+        button = QPushButton("Найти")
+        search_bar.addWidget(button)
+        self.message = QLabel()
+        self.message.setObjectName("message")
+        window.addWidget(self.message)
+        self.results = make_table(["Имя файла", "Значение", "Путь", "Размер, Б"], 2)
+        self.results.setColumnWidth(0, 195)
+        self.results.setColumnWidth(1, 180)
+        window.addWidget(self.results, 2)
 
-        self.pole.currentTextChanged.connect(self.smeni_primetu)
-        self.smeni_primetu("ext")
-        knopka.clicked.connect(self.ishchi)
-        self.vvod.returnPressed.connect(self.ishchi)
-        self.vvod.setFocus()
+        self.field.currentTextChanged.connect(self.change_field)
+        self.change_field("ext")
+        button.clicked.connect(self.search)
+        self.input_box.returnPressed.connect(self.search)
+        self.input_box.setFocus()
 
-    def smeni_primetu(self, pole):
-        self.vvod.clear()
-        self.vvod.setPlaceholderText("Например, py" if pole == "ext" else "Точное значение")
-        self.itog.setRowCount(0)
-        self.itog.horizontalHeaderItem(1).setText(pole)
-        self.vest.setText("Оставьте поле пустым для файлов без расширения." if pole == "ext"
+    def change_field(self, field):
+        self.missing.setChecked(False)
+        self.input_box.clear()
+        self.input_box.setPlaceholderText("Например, jpg" if field == "ext" else "Точное значение")
+        self.results.setRowCount(0)
+        self.results.horizontalHeaderItem(1).setText(field)
+        self.message.setText("Для файлов без расширения отметьте «Нет значения»." if field == "ext"
                           else "Введите значение как в Летописи. Пробелы учитываются.")
 
-    def ishchi(self):
+    def search(self):
         try:
-            stroki = chtec.naydi(self.svyaz, self.pole.currentText(), self.vvod.text())
-        except (sqlite3.Error, ValueError) as oshibka:
-            self.itog.setRowCount(0)
-            QMessageBox.warning(self, "Ошибка поиска", str(oshibka))
+            value = None if self.missing.isChecked() else self.input_box.text()
+            rows = reader.search_files(self.connection, self.field.currentText(), value)
+        except (sqlite3.Error, ValueError) as error:
+            self.results.setRowCount(0)
+            QMessageBox.warning(self, "Ошибка поиска", str(error))
             return
-        zapolni(self.itog, stroki)
-        self.vest.setText(f"Найдено файлов — {len(stroki)}" if stroki
+        fill_table(self.results, rows)
+        self.message.setText(f"Найдено файлов — {len(rows)}" if rows
                           else "В Летописи нет точных совпадений.")
 
 
 if __name__ == "__main__":
-    prilozhenie = QApplication(sys.argv)
-    put = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("sp.sqlite3")
+    app = QApplication(sys.argv)
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else DATABASE_PATH
     try:
-        with closing(chtec.otkroy(put)) as svyaz:
-            okno = Skrepysh(svyaz)
-            okno.show()
-            sys.exit(prilozhenie.exec_())
-    except (sqlite3.Error, ValueError, OSError) as oshibka:
+        with closing(reader.open_database(path)) as connection:
+            window = Skrepysh(connection)
+            window.show()
+            sys.exit(app.exec_())
+    except (sqlite3.Error, ValueError, OSError) as error:
         QMessageBox.critical(None, "Чтец не открыл Летопись",
-                             f"{put}\n{oshibka}\nПроверьте путь или запустите sp.py.")
+                             f"{path}\n{error}\nПроверьте путь или запустите sp.py.")
         sys.exit(1)
